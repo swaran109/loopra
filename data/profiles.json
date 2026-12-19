@@ -1,0 +1,30 @@
+[
+  {
+    "name": "Brew & Bite Cafe",
+    "industry": "Food & Beverage",
+    "city": "Vadodara",
+    "offer": "Corporate snacks, coffee, and event catering",
+    "need": "Instagram reels, social media, and local marketing"
+  },
+  {
+    "name": "PixelCraft Studio",
+    "industry": "Digital Marketing",
+    "city": "Vadodara",
+    "offer": "Instagram reels, social media, and local marketing",
+    "need": "Website development, SEO, and landing pages"
+  },
+  {
+    "name": "CodeNest Agency",
+    "industry": "Tech & Software",
+    "city": "Ahmedabad",
+    "offer": "Website development, SEO, and landing pages",
+    "need": "Corporate snacks, coffee, and event catering"
+  },
+  {
+    "name": "FreshPack Solutions",
+    "industry": "Packaging",
+    "city": "Vadodara",
+    "offer": "Eco-friendly food packaging and custom boxes",
+    "need": "Cafe, bakery, and restaurant clients"
+  }
+]

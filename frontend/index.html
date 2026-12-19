@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Loopra — Mutual B2B Growth Engine</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #FAF9F6;
+      color: #161614;
+      -webkit-font-smoothing: antialiased;
+    }
+    .font-serif-editorial {
+      font-family: 'Newsreader', Georgia, serif;
+      letter-spacing: -0.02em;
+    }
+    .font-mono-label {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .hairline {
+      border: 1px solid #E6E4DD;
+    }
+    .card-surface {
+      background-color: #FFFFFF;
+      border: 1px solid #E6E4DD;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .card-surface:hover {
+      border-color: #C9C5B9;
+      transform: translateY(-1px);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Sober Sticky Navigation -->
+  <header class="sticky top-0 z-30 bg-[#FAF9F6]/90 backdrop-blur-md border-b border-[#E6E4DD]">
+    <div class="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-7 h-7 rounded-sm bg-[#161614] flex items-center justify-center">
+          <span class="text-[#FAF9F6] text-xs font-serif-editorial font-medium">L</span>
+        </div>
+        <span class="text-[15px] font-medium tracking-tight text-[#161614]">Loopra</span>
+        <span class="hidden sm:inline-block h-3.5 w-[1px] bg-[#D6D3C9] mx-1"></span>
+        <span class="hidden sm:inline-block font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#6B6A65]">
+          v1.5
+        </span>
+      </div>
+      <button onclick="openModal()" class="px-4 py-2 rounded-full bg-[#161614] text-[#FAF9F6] text-xs font-medium hover:bg-[#2F2F2B] transition">
+        Add business
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-12 sm:py-16">
+
+    <!-- Editorial Hero -->
+    <section class="max-w-3xl mb-14">
+      <p class="font-mono-label text-[10px] uppercase tracking-[0.2em] text-[#39594D] mb-4">
+        Local B2B Matchmaking Network
+      </p>
+      <h1 class="font-serif-editorial text-4xl sm:text-6xl font-normal leading-[1.08] text-[#161614] mb-5">
+        Turn every business gap into mutual, local growth.
+      </h1>
+      <p class="text-[15px] sm:text-base text-[#5C5B55] leading-relaxed font-normal max-w-2xl">
+        Loopra maps verified offers to real needs, surfaces 3-way circular growth loops, and prepares warm WhatsApp introductions in seconds.
+      </p>
+    </section>
+
+    <!-- Restrained Metrics Strip -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 border-y border-[#E6E4DD] divide-y sm:divide-y-0 sm:divide-x divide-[#E6E4DD] mb-12">
+      <div class="py-6 sm:pr-6">
+        <p class="font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#78766F] mb-2">Active Profiles</p>
+        <p id="stat-profiles" class="font-serif-editorial text-3xl sm:text-4xl text-[#161614]">—</p>
+      </div>
+      <div class="py-6 pl-5 sm:px-6">
+        <p class="font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#78766F] mb-2">Live Matches</p>
+        <p id="stat-matches" class="font-serif-editorial text-3xl sm:text-4xl text-[#161614]">—</p>
+      </div>
+      <div class="py-6 sm:px-6">
+        <p class="font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#78766F] mb-2">Growth Loops</p>
+        <p id="stat-loops" class="font-serif-editorial text-3xl sm:text-4xl text-[#39594D]">—</p>
+      </div>
+      <div class="py-6 pl-5 sm:pl-6">
+        <p class="font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#78766F] mb-2">Avg. Fit Score</p>
+        <p id="stat-score" class="font-serif-editorial text-3xl sm:text-4xl text-[#161614]">—</p>
+      </div>
+    </section>
+
+    <!-- Search & City Filter -->
+    <section class="flex flex-col sm:flex-row gap-3 mb-10">
+      <input
+        id="search-input"
+        type="text"
+        oninput="renderViews()"
+        placeholder="Search by business, industry, need, or offer"
+        class="flex-1 bg-white hairline rounded-lg px-4 py-2.5 text-sm text-[#161614] placeholder:text-[#96948C] focus:outline-none focus:border-[#161614]"
+      />
+      <select
+        id="city-filter"
+        onchange="renderViews()"
+        class="sm:w-48 bg-white hairline rounded-lg px-4 py-2.5 text-sm text-[#161614] focus:outline-none focus:border-[#161614]"
+      >
+        <option value="">All Cities</option>
+      </select>
+    </section>
+
+    <!-- Minimal Tab Switcher -->
+    <div class="flex items-center justify-between border-b border-[#E6E4DD] mb-8">
+      <div class="flex gap-7 overflow-x-auto">
+        <button id="tab-matches" onclick="switchTab('matches')" class="pb-3.5 text-sm font-medium border-b-[1.5px] border-[#161614] text-[#161614] whitespace-nowrap">
+          Live Matches
+        </button>
+        <button id="tab-loops" onclick="switchTab('loops')" class="pb-3.5 text-sm font-medium border-b-[1.5px] border-transparent text-[#78766F] hover:text-[#161614] whitespace-nowrap">
+          Growth Loops
+        </button>
+        <button id="tab-directory" onclick="switchTab('directory')" class="pb-3.5 text-sm font-medium border-b-[1.5px] border-transparent text-[#78766F] hover:text-[#161614] whitespace-nowrap">
+          Directory
+        </button>
+      </div>
+      <button onclick="loadData()" class="pb-3.5 font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#78766F] hover:text-[#161614] whitespace-nowrap ml-4">
+        Refresh ↻
+      </button>
+    </div>
+
+    <!-- Error Banner -->
+    <div id="error-banner" class="hidden mb-8 p-4 rounded-lg bg-[#F5EFE6] border border-[#E2D4BD] text-[#5C4622] text-sm">
+      Backend server is not reachable. Run <code class="font-mono-label text-xs bg-white/80 px-1.5 py-0.5 rounded border border-[#E2D4BD]">uvicorn main:app --reload</code> inside <code class="font-mono-label text-xs">backend</code> and keep the terminal open.
+    </div>
+
+    <!-- Views -->
+    <section id="view-matches" class="grid grid-cols-1 md:grid-cols-2 gap-5"></section>
+    <section id="view-loops" class="hidden grid grid-cols-1 gap-5"></section>
+    <section id="view-directory" class="hidden grid grid-cols-1 md:grid-cols-2 gap-5"></section>
+
+  </main>
+
+  <!-- Sober Footer -->
+  <footer class="border-t border-[#E6E4DD] py-7">
+    <div class="max-w-6xl mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#78766F]">
+      <span class="font-serif-editorial text-sm text-[#161614]">Loopra</span>
+      <span class="font-mono-label text-[10px] uppercase tracking-[0.14em]">Mutual Need-Offer Engine</span>
+    </div>
+  </footer>
+
+  <!-- Add Business Modal -->
+  <div id="modal" class="hidden fixed inset-0 z-50 bg-[#161614]/35 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-[#FAF9F6] hairline rounded-xl max-w-md w-full p-6 sm:p-8 shadow-lg">
+      <div class="flex items-center justify-between mb-6">
+        <h2 class="font-serif-editorial text-2xl text-[#161614]">Add business profile</h2>
+        <button onclick="closeModal()" class="text-[#78766F] hover:text-[#161614] text-2xl leading-none">&times;</button>
+      </div>
+      <form id="profile-form" class="space-y-4">
+        <div>
+          <label class="block font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#6B6A65] mb-1.5">Business Name</label>
+          <input required name="name" placeholder="e.g., BrightSmile Clinic" class="w-full bg-white px-3.5 py-2.5 text-sm hairline rounded-lg focus:outline-none focus:border-[#161614]" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#6B6A65] mb-1.5">Industry</label>
+            <input required name="industry" placeholder="Healthcare" class="w-full bg-white px-3.5 py-2.5 text-sm hairline rounded-lg focus:outline-none focus:border-[#161614]" />
+          </div>
+          <div>
+            <label class="block font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#6B6A65] mb-1.5">City</label>
+            <input required name="city" placeholder="Surat" class="w-full bg-white px-3.5 py-2.5 text-sm hairline rounded-lg focus:outline-none focus:border-[#161614]" />
+          </div>
+        </div>
+        <div>
+          <label class="block font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#6B6A65] mb-1.5">Offer (Strength)</label>
+          <textarea required name="offer" rows="2" placeholder="What do you provide?" class="w-full bg-white px-3.5 py-2.5 text-sm hairline rounded-lg focus:outline-none focus:border-[#161614]"></textarea>
+        </div>
+        <div>
+          <label class="block font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#6B6A65] mb-1.5">Gap (Need)</label>
+          <textarea required name="need" rows="2" placeholder="What are you looking for?" class="w-full bg-white px-3.5 py-2.5 text-sm hairline rounded-lg focus:outline-none focus:border-[#161614]"></textarea>
+        </div>
+        <div>
+          <label class="block font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#6B6A65] mb-1.5">WhatsApp Number (Optional)</label>
+          <input name="phone" placeholder="e.g., 919876543210" class="w-full bg-white px-3.5 py-2.5 text-sm hairline rounded-lg focus:outline-none focus:border-[#161614]" />
+        </div>
+        <button type="submit" class="w-full py-2.5 mt-2 rounded-full bg-[#161614] text-[#FAF9F6] text-sm font-medium hover:bg-[#2F2F2B] transition">
+          Save to directory
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+    let allProfiles = [];
+    let allMatches = [];
+    let allLoops = [];
+
+    function openModal() { document.getElementById("modal").classList.remove("hidden"); }
+    function closeModal() { document.getElementById("modal").classList.add("hidden"); }
+
+    function switchTab(tab) {
+      const tabs = ["matches", "loops", "directory"];
+      tabs.forEach(t => {
+        const active = t === tab;
+        document.getElementById(`view-${t}`).classList.toggle("hidden", !active);
+        document.getElementById(`tab-${t}`).className = active
+          ? "pb-3.5 text-sm font-medium border-b-[1.5px] border-[#161614] text-[#161614] whitespace-nowrap"
+          : "pb-3.5 text-sm font-medium border-b-[1.5px] border-transparent text-[#78766F] hover:text-[#161614] whitespace-nowrap";
+      });
+    }
+
+    function copyPitch(text, btn) {
+      navigator.clipboard.writeText(text);
+      const original = btn.innerText;
+      btn.innerText = "Copied";
+      setTimeout(() => btn.innerText = original, 1500);
+    }
+
+    function openWhatsApp(text, phone = "") {
+      const cleanPhone = (phone || "").replace(/\D/g, "");
+      const url = cleanPhone
+        ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`
+        : `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.open(url, "_blank");
+    }
+
+    async function deleteProfile(name) {
+      if (!confirm(`Delete "${name}" from Loopra?`)) return;
+      await fetch(`${API_BASE}/profiles/${encodeURIComponent(name)}`, {
+        method: "DELETE"
+      });
+      loadData();
+    }
+
+    function populateCityFilter() {
+      const select = document.getElementById("city-filter");
+      const current = select.value;
+      const cities = [...new Set(allProfiles.map(p => p.city))].sort();
+      select.innerHTML = `<option value="">All Cities</option>` +
+        cities.map(c => `<option value="${c}">${c}</option>`).join("");
+      select.value = current;
+    }
+
+    function renderViews() {
+      const q = document.getElementById("search-input").value.trim().toLowerCase();
+      const city = document.getElementById("city-filter").value;
+
+      const filteredMatches = allMatches.filter(m => {
+        const matchesCity = !city || m.city === city;
+        const text = `${m.seeker} ${m.provider} ${m.seeker_industry} ${m.provider_industry} ${m.need} ${m.offer}`.toLowerCase();
+        return matchesCity && (!q || text.includes(q));
+      });
+
+      const filteredProfiles = allProfiles.filter(p => {
+        const matchesCity = !city || p.city === city;
+        const text = `${p.name} ${p.industry} ${p.city} ${p.need} ${p.offer}`.toLowerCase();
+        return matchesCity && (!q || text.includes(q));
+      });
+
+      const filteredLoops = allLoops.filter(l => {
+        return !q || l.summary.toLowerCase().includes(q);
+      });
+
+      const matchesContainer = document.getElementById("view-matches");
+      matchesContainer.innerHTML = filteredMatches.length ? filteredMatches.map(m => `
+        <article class="card-surface rounded-xl p-6 sm:p-7 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-5">
+              <span class="font-mono-label text-[10px] uppercase tracking-[0.14em] px-2.5 py-1 rounded bg-[#EDF3F0] text-[#2E4F43] border border-[#D4E2DC]">
+                Fit ${m.score}%
+              </span>
+              <span class="font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#78766F]">${m.city}</span>
+            </div>
+            <h3 class="font-serif-editorial text-xl text-[#161614] mb-1">
+              ${m.seeker} <span class="text-[#B5B2A8] mx-1">&rarr;</span> ${m.provider}
+            </h3>
+            <p class="text-xs text-[#78766F] mb-5">${m.seeker_industry} &middot; ${m.provider_industry}</p>
+            <div class="space-y-2 text-[13px] text-[#45443F] mb-6 leading-relaxed">
+              <p><span class="text-[#87857D]">Gap:</span> ${m.need}</p>
+              <p><span class="text-[#87857D]">Offer:</span> ${m.offer}</p>
+            </div>
+          </div>
+          <div class="bg-[#FAF9F6] hairline rounded-lg p-4">
+            <div class="flex items-center justify-between mb-2">
+              <span class="font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#78766F]">Introduction Note</span>
+              <div class="flex items-center gap-4">
+                <button onclick='copyPitch(${JSON.stringify(m.pitch)}, this)' class="font-mono-label text-[10px] uppercase tracking-[0.12em] text-[#161614] hover:underline">
+                  Copy
+                </button>
+                <button onclick='openWhatsApp(${JSON.stringify(m.pitch)}, ${JSON.stringify(m.provider_phone || "")})' class="font-mono-label text-[10px] uppercase tracking-[0.12em] text-[#39594D] font-medium hover:underline">
+                  WhatsApp
+                </button>
+              </div>
+            </div>
+            <p class="text-xs text-[#5C5B55] leading-relaxed">${m.pitch}</p>
+          </div>
+        </article>
+      `).join("") : `<p class="text-sm text-[#78766F]">No matches found for this filter.</p>`;
+
+      const loopsContainer = document.getElementById("view-loops");
+      loopsContainer.innerHTML = filteredLoops.length ? filteredLoops.map((l, i) => `
+        <article class="card-surface rounded-xl p-6 sm:p-7">
+          <div class="flex items-center justify-between mb-5">
+            <span class="font-mono-label text-[10px] uppercase tracking-[0.14em] px-2.5 py-1 rounded bg-[#EDF3F0] text-[#2E4F43] border border-[#D4E2DC]">
+              Growth Loop 0${i + 1}
+            </span>
+            <span class="font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#78766F]">Circular Revenue Cycle</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2.5 sm:gap-3 font-serif-editorial text-lg sm:text-xl text-[#161614]">
+            ${l.chain.map((name, idx) => `
+              <span class="px-4 py-2 rounded-lg bg-[#FAF9F6] hairline">${name}</span>
+              ${idx < l.chain.length - 1 ? `<span class="text-[#39594D] text-base">&rarr;</span>` : ""}
+            `).join("")}
+          </div>
+        </article>
+      `).join("") : `<p class="text-sm text-[#78766F]">No 3-way circular loops detected yet. Add more interconnected businesses to unlock loops.</p>`;
+
+      const dirContainer = document.getElementById("view-directory");
+      dirContainer.innerHTML = filteredProfiles.length ? filteredProfiles.map(p => `
+        <article class="card-surface rounded-xl p-6 sm:p-7">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-serif-editorial text-xl text-[#161614]">${p.name}</h3>
+            <div class="flex items-center gap-4">
+              <span class="font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#78766F]">${p.city}</span>
+              <button onclick='deleteProfile(${JSON.stringify(p.name)})' class="font-mono-label text-[10px] uppercase tracking-[0.12em] text-[#9E473E] hover:underline">
+                Delete
+              </button>
+            </div>
+          </div>
+          <p class="font-mono-label text-[10px] uppercase tracking-[0.14em] text-[#39594D] mb-5">${p.industry}</p>
+          <div class="space-y-2 text-[13px] text-[#45443F] leading-relaxed">
+            <p><span class="text-[#87857D]">Offer:</span> ${p.offer}</p>
+            <p><span class="text-[#87857D]">Need:</span> ${p.need}</p>
+            ${p.phone ? `<p><span class="text-[#87857D]">WhatsApp:</span> ${p.phone}</p>` : ""}
+          </div>
+        </article>
+      `).join("") : `<p class="text-sm text-[#78766F]">No businesses found for this filter.</p>`;
+    }
+
+    async function loadData() {
+      const errBanner = document.getElementById("error-banner");
+      try {
+        const [pRes, mRes, lRes] = await Promise.all([
+          fetch(`${API_BASE}/profiles`),
+          fetch(`${API_BASE}/matches`),
+          fetch(`${API_BASE}/loops`)
+        ]);
+        const pData = await pRes.json();
+        const mData = await mRes.json();
+        const lData = await lRes.json();
+        errBanner.classList.add("hidden");
+
+        allProfiles = pData.profiles || [];
+        allMatches = mData.matches || [];
+        allLoops = lData.loops || [];
+
+        document.getElementById("stat-profiles").innerText = allProfiles.length;
+        document.getElementById("stat-matches").innerText = allMatches.length;
+        document.getElementById("stat-loops").innerText = allLoops.length;
+        const avg = allMatches.length ? Math.round(allMatches.reduce((s, m) => s + m.score, 0) / allMatches.length) : 0;
+        document.getElementById("stat-score").innerText = `${avg}%`;
+
+        populateCityFilter();
+        renderViews();
+      } catch (err) {
+        errBanner.classList.remove("hidden");
+      }
+    }
+
+    document.getElementById("profile-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const formData = new FormData(e.target);
+      const payload = Object.fromEntries(formData.entries());
+      await fetch(`${API_BASE}/profiles`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      e.target.reset();
+      closeModal();
+      loadData();
+    });
+
+    loadData();
+  </script>
+</body>
+</html>
