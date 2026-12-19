@@ -1,68 +1,53 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import List
-import json
+import sqlite3
 import os
-from dotenv import load_dotenv
+import re
 
-load_dotenv()
+app = FastAPI(title="Loopra API", version="2.0")
 
-app = FastAPI(title="Loopra — Universal Gap Matcher API")
-
+# Allow frontend to connect from local file or live domains
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-DATA_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "profiles.json")
-
-DEFAULT_PROFILES = [
-    {
-        "name": "Brew & Bite Cafe",
-        "industry": "Food & Beverage",
-        "city": "Vadodara",
-        "offer": "Corporate snacks, coffee, and event catering",
-        "need": "Instagram reels, social media, and local marketing"
-    },
-    {
-        "name": "PixelCraft Studio",
-        "industry": "Digital Marketing",
-        "city": "Vadodara",
-        "offer": "Instagram reels, social media, and local marketing",
-        "need": "Website development, SEO, and landing pages"
-    },
-    {
-        "name": "CodeNest Agency",
-        "industry": "Tech & Software",
-        "city": "Ahmedabad",
-        "offer": "Website development, SEO, and landing pages",
-        "need": "Corporate snacks, coffee, and event catering"
-    },
-    {
-        "name": "FreshPack Solutions",
-        "industry": "Packaging",
-        "city": "Vadodara",
-        "offer": "Eco-friendly food packaging and custom boxes",
-        "need": "Cafe, bakery, and restaurant clients"
-    }
-]
+# Paths
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(BASE_DIR, "data")
+DB_PATH = os.path.join(DATA_DIR, "loopra.db")
+os.makedirs(DATA_DIR, exist_ok=True)
 
 
-def load_profiles() -> List[dict]:
-    if not os.path.exists(DATA_FILE):
-        save_profiles(DEFAULT_PROFILES)
-        return list(DEFAULT_PROFILES)
-    with open(DATA_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
-def save_profiles(profiles: List[dict]) -> None:
-    os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(profiles, f, indent=2, ensure_ascii=False)
+def init_db():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            industry TEXT NOT NULL,
+            city TEXT NOT NULL,
+            offer TEXT NOT NULL,
+            need TEXT NOT NULL,
+            phone TEXT DEFAULT ''
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+init_db()
 
 
 class BusinessProfile(BaseModel):
@@ -74,52 +59,114 @@ class BusinessProfile(BaseModel):
     phone: str = ""
 
 
+STOPWORDS = {
+    "we", "need", "want", "looking", "for", "a", "an", "the", "and", "or", "in",
+    "of", "to", "with", "our", "is", "are", "that", "who", "can", "provide",
+    "offer", "services", "service", "business", "local", "best", "good", "help"
+}
+
+
+def extract_keywords(text: str) -> set:
+    words = re.findall(r"[a-zA-Z0-9]+", text.lower())
+    return {w for w in words if len(w) > 2 and w not in STOPWORDS}
+
+
+def fetch_all_profiles():
+    conn = get_db()
+    rows = conn.execute("SELECT name, industry, city, offer, need, phone FROM profiles ORDER BY id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
 @app.get("/")
 def root():
-    return {"status": "Loopra API is running"}
+    return {"status": "ok", "service": "Loopra API v2.0", "database": "sqlite"}
 
 
 @app.get("/profiles")
 def get_profiles():
-    return {"profiles": load_profiles()}
+    profiles = fetch_all_profiles()
+    return {"profiles": profiles, "total": len(profiles)}
 
 
 @app.post("/profiles")
 def add_profile(profile: BusinessProfile):
-    profiles = load_profiles()
-    profiles.append(profile.model_dump())
-    save_profiles(profiles)
-    return {"message": "Profile saved permanently", "total": len(profiles)}
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT INTO profiles (name, industry, city, offer, need, phone) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                profile.name.strip(),
+                profile.industry.strip(),
+                profile.city.strip(),
+                profile.offer.strip(),
+                profile.need.strip(),
+                profile.phone.strip(),
+            ),
+        )
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"Business '{profile.name}' already exists.")
+    conn.close()
+    return {"message": "Profile saved", "profile": profile.dict()}
+
+
+@app.put("/profiles/{name}")
+def update_profile(name: str, profile: BusinessProfile):
+    conn = get_db()
+    cur = conn.execute(
+        """
+        UPDATE profiles
+        SET name = ?, industry = ?, city = ?, offer = ?, need = ?, phone = ?
+        WHERE name = ?
+        """,
+        (
+            profile.name.strip(),
+            profile.industry.strip(),
+            profile.city.strip(),
+            profile.offer.strip(),
+            profile.need.strip(),
+            profile.phone.strip(),
+            name,
+        ),
+    )
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Business not found")
+    return {"message": "Profile updated", "profile": profile.dict()}
 
 
 @app.delete("/profiles/{name}")
 def delete_profile(name: str):
-    profiles = load_profiles()
-    updated = [p for p in profiles if p["name"].lower() != name.lower()]
-    if len(updated) == len(profiles):
-        return {"message": "Profile not found", "deleted": False}
-    save_profiles(updated)
-    return {"message": "Profile deleted", "deleted": True, "total": len(updated)}
+    conn = get_db()
+    cur = conn.execute("DELETE FROM profiles WHERE name = ?", (name,))
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Business not found")
+    return {"message": f"Deleted '{name}'"}
 
 
-@app.get("/matches")
-def get_matches():
-    profiles = load_profiles()
+def build_matches(profiles):
     matches = []
-    stop_words = {"&", "and", "for", "the", "in", "of", "to", "a"}
     for seeker in profiles:
+        need_kw = extract_keywords(seeker["need"])
+        if not need_kw:
+            continue
         for provider in profiles:
             if seeker["name"] == provider["name"]:
                 continue
-            s_words = set(w.strip(",.") for w in seeker["need"].lower().split()) - stop_words
-            p_words = set(w.strip(",.") for w in provider["offer"].lower().split()) - stop_words
-            common = s_words.intersection(p_words)
+            offer_kw = extract_keywords(provider["offer"])
+            common = need_kw.intersection(offer_kw)
             if common:
-                score = min(98, 55 + len(common) * 15)
+                score = min(98, max(55, int((len(common) / max(1, len(need_kw))) * 100) + 40))
+                matched_str = ", ".join(sorted(common))
                 pitch = (
-                    f"Hi {seeker['name']} team, we noticed you need '{seeker['need']}'. "
-                    f"{provider['name']} ({provider['city']}) offers '{provider['offer']}'. "
-                    f"Would you like a quick introduction to explore a collaboration?"
+                    f"Hi {provider['name']} team! We noticed you offer {provider['offer']}. "
+                    f"{seeker['name']} ({seeker['city']}) is currently looking for {seeker['need']} "
+                    f"(key match: {matched_str}). Would you like to connect for a quick mutual intro?"
                 )
                 matches.append({
                     "seeker": seeker["name"],
@@ -135,44 +182,48 @@ def get_matches():
                     "provider_phone": provider.get("phone", "")
                 })
     matches.sort(key=lambda x: x["score"], reverse=True)
-    return {"matches": matches}
+    return matches
+
+
+@app.get("/matches")
+def get_matches():
+    profiles = fetch_all_profiles()
+    matches = build_matches(profiles)
+    return {"matches": matches, "total": len(matches)}
 
 
 @app.get("/loops")
 def get_loops():
-    profiles = load_profiles()
-    stop_words = {"&", "and", "for", "the", "in", "of", "to", "a"}
+    profiles = fetch_all_profiles()
+    matches = build_matches(profiles)
 
-    def matches_need(seeker, provider):
-        if seeker["name"] == provider["name"]:
-            return False
-        s_words = set(w.strip(",.") for w in seeker["need"].lower().split()) - stop_words
-        p_words = set(w.strip(",.") for w in provider["offer"].lower().split()) - stop_words
-        return len(s_words.intersection(p_words)) > 0
+    adj = {}
+    for m in matches:
+        adj.setdefault(m["seeker"], set()).add(m["provider"])
 
-    graph = {p["name"]: [] for p in profiles}
-    for seeker in profiles:
-        for provider in profiles:
-            if matches_need(seeker, provider):
-                graph[seeker["name"]].append(provider["name"])
-
+    seen_cycles = set()
     loops = []
-    seen = set()
 
-    for a in graph:
-        for b in graph[a]:
+    for a in adj:
+        for b in adj.get(a, []):
             if b == a:
                 continue
-            for c in graph[b]:
+            for c in adj.get(b, []):
                 if c in (a, b):
                     continue
-                if a in graph[c]:
-                    cycle_key = tuple(sorted([a, b, c]))
-                    if cycle_key not in seen:
-                        seen.add(cycle_key)
+                if a in adj.get(c, []):
+                    cycle_nodes = (a, b, c)
+                    canonical = min(
+                        (a, b, c),
+                        (b, c, a),
+                        (c, a, b),
+                    )
+                    if canonical not in seen_cycles:
+                        seen_cycles.add(canonical)
+                        chain = [a, b, c, a]
                         loops.append({
-                            "chain": [a, b, c, a],
-                            "summary": f"{a} -> {b} -> {c} -> {a}"
+                            "chain": chain,
+                            "summary": " -> ".join(chain)
                         })
 
     return {"loops": loops, "total_loops": len(loops)}
