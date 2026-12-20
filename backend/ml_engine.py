@@ -1,32 +1,64 @@
 import math
 from typing import List, Dict, Optional
 
-# Universal B2B Growth Pillars (har business ko grow karne ke liye inmein se kuch chahiye hota hai)
+# Universal B2B Growth Pillars (sirf tab use honge jab Gemini API key na ho)
 UNIVERSAL_GROWTH_PILLARS = [
-    "digital marketing", "social media reels", "branding", "website development",
-    "packaging", "printed labels", "photography", "video editing",
-    "accounting", "legal compliance", "logistics", "corporate catering",
-    "workspace", "local B2B referrals", "lead generation", "staffing",
-    "interior design", "IT support", "automation", "supply chain"
+    "digital marketing",
+    "social media reels",
+    "event photography",
+    "product shoots",
+    "custom packaging",
+    "printed labels",
+    "eco-friendly boxes",
+    "website development",
+    "branding",
+    "accounting",
+    "GST compliance",
+    "logistics",
+    "corporate catering",
+    "event catering",
+    "workspace",
+    "local B2B referrals",
+    "lead generation",
+    "staffing",
+    "interior design",
+    "IT support",
 ]
+
+
+def _is_relevant_gap(pillar: str, industry_low: str, offer_low: str) -> bool:
+    """Check karta hai ki suggested gap business ki khud ki service ya industry toh nahi hai."""
+    p_low = pillar.lower()
+    if p_low in offer_low or p_low in industry_low:
+        return False
+    # Word-level check taaki 'packaging' wale ko 'custom packaging' na mile
+    stop = {"custom", "local", "eco-friendly", "for", "and", "the"}
+    pillar_words = [w for w in p_low.replace("-", " ").split() if len(w) > 3 and w not in stop]
+    for w in pillar_words:
+        if w in industry_low or w in offer_low:
+            return False
+    return True
 
 
 def auto_detect_gaps(name: str, industry: str, offer: str, city: str, genai_client=None) -> str:
     """
     Universal AI Gap Discovery:
-    - Gemini AI active ho toh duniya ki kisi bhi industry ke liye custom B2B growth gaps nikalta hai.
-    - Fallback mode mein industry-agnostic universal B2B pillars + dynamic keywords use karta hai.
+    - Gemini AI active ho toh exact, non-redundant growth gaps nikalta hai.
+    - Fallback mode mein business ki industry aur offer ko exclude karke
+      sirf genuinely missing growth pillars select karta hai.
     """
     clean_industry = (industry or "Business").strip()
     clean_offer = (offer or "").strip()
+    ind_low = clean_industry.lower()
+    off_low = clean_offer.lower()
 
     if genai_client:
         prompt = (
-            f"You are a global B2B growth strategist. A business named '{name}' in '{city}' "
-            f"from the '{clean_industry}' industry offers: '{clean_offer}'. "
-            f"Identify 3 to 4 practical, high-impact services or B2B partnerships they typically NEED "
-            f"to acquire customers, streamline operations, or scale locally. "
-            f"Reply ONLY as a clean comma-separated phrase (max 18 words), no bullet points, no quotes."
+            f"You are a B2B growth strategist. A business named '{name}' in '{city}' "
+            f"in the '{clean_industry}' industry offers: '{clean_offer}'. "
+            f"List 3 to 4 specific services or B2B partnerships they genuinely NEED to grow "
+            f"(DO NOT list '{clean_industry}' or anything they already offer like '{clean_offer}'). "
+            f"Reply ONLY as a clean comma-separated phrase (max 16 words), no bullets, no quotes."
         )
         try:
             resp = genai_client.models.generate_content(
@@ -39,10 +71,16 @@ def auto_detect_gaps(name: str, industry: str, offer: str, city: str, genai_clie
         except Exception:
             pass
 
-    # Universal fallback (har industry ke liye kaam karta hai — bina hardcoded list ke)
-    offer_low = clean_offer.lower()
-    suggested = [p for p in UNIVERSAL_GROWTH_PILLARS if p not in offer_low][:5]
-    return f"{', '.join(suggested)}, custom {clean_industry.lower()} partnerships"
+    # Smart Universal Fallback (never repeats business's own industry or offer)
+    missing = [p for p in UNIVERSAL_GROWTH_PILLARS if _is_relevant_gap(p, ind_low, off_low)]
+    # Pick 4 distinct gaps based on business name hash so every business gets tailored results
+    if not missing:
+        return "lead generation, website development, branding, local B2B referrals"
+    start_idx = sum(ord(c) for c in (name + clean_industry)) % max(1, len(missing) - 3)
+    selected = missing[start_idx:start_idx + 4]
+    if len(selected) < 4:
+        selected = missing[:4]
+    return ", ".join(selected)
 
 
 def cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
@@ -58,7 +96,7 @@ def cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
 
 
 def get_embedding(text: str, genai_client=None) -> Optional[List[float]]:
-    """Gemini Embedding API se text ka numeric vector banata hai (universal across all industries)."""
+    """Gemini Embedding API se text ka numeric vector banata hai."""
     if not genai_client or not (text or "").strip():
         return None
     try:
@@ -72,9 +110,7 @@ def get_embedding(text: str, genai_client=None) -> Optional[List[float]]:
 
 
 def token_overlap_fallback(need_text: str, offer_text: str) -> float:
-    """
-    Universal recall-friendly token overlap (embedding unavailable hone par).
-    """
+    """Recall-friendly token overlap (embedding unavailable hone par)."""
     stop = {"and", "the", "for", "with", "local", "b2b", "your", "that", "from", "custom", "services"}
     set_need = {w.strip(".,!?;:-").lower() for w in (need_text or "").split() if len(w) > 2 and w.lower() not in stop}
     set_offer = {w.strip(".,!?;:-").lower() for w in (offer_text or "").split() if len(w) > 2 and w.lower() not in stop}
