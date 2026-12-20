@@ -1,21 +1,27 @@
+import os
+from dotenv import load_dotenv
+load_dotenv()
+import json
+import sqlite3
+from typing import Optional
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from dotenv import load_dotenv
-from google import genai
-import sqlite3
-import os
-import re
-import json
 
-# Load .env from backend directory
-BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
-load_dotenv(os.path.join(BACKEND_DIR, ".env"))
+try:
+    from google import genai
+except ImportError:
+    genai = None
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+from ml_engine import (
+    auto_detect_gaps,
+    get_embedding,
+    build_ml_matches,
+    find_three_way_loops,
+)
 
-app = FastAPI(title="Loopra API", version="2.5")
+# ---------- App Setup ----------
+app = FastAPI(title="Loopra API", version="2.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -25,21 +31,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-BASE_DIR = os.path.dirname(BACKEND_DIR)
-DATA_DIR = os.path.join(BASE_DIR, "data")
-DB_PATH = os.path.join(DATA_DIR, "loopra.db")
-os.makedirs(DATA_DIR, exist_ok=True)
+DB_PATH = os.path.join(os.path.dirname(__file__), "loopra.db")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+genai_client = genai.Client(api_key=GEMINI_API_KEY) if (genai and GEMINI_API_KEY) else None
 
 
-def get_db():
+# ---------- Database Init ----------
+def get_conn():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def init_db():
-    conn = get_db()
-    conn.execute("""
+    conn = get_conn()
+    cur = conn.cursor()
+
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS profiles (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT UNIQUE NOT NULL,
@@ -47,9 +55,49 @@ def init_db():
             city TEXT NOT NULL,
             offer TEXT NOT NULL,
             need TEXT NOT NULL,
-            phone TEXT DEFAULT ''
+            gap_source TEXT DEFAULT 'ai-auto',
+            phone TEXT DEFAULT '',
+            pin TEXT DEFAULT '',
+            offer_embedding TEXT,
+            need_embedding TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS match_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            seeker TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            score INTEGER,
+            action TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS match_interests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            seeker TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            status TEXT NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(seeker, provider)
+        )
+    """)
+
+    # Safe migrations for existing loopra.db
+    cur.execute("PRAGMA table_info(profiles)")
+    cols = {row["name"] for row in cur.fetchall()}
+    if "offer_embedding" not in cols:
+        cur.execute("ALTER TABLE profiles ADD COLUMN offer_embedding TEXT")
+    if "need_embedding" not in cols:
+        cur.execute("ALTER TABLE profiles ADD COLUMN need_embedding TEXT")
+    if "gap_source" not in cols:
+        cur.execute("ALTER TABLE profiles ADD COLUMN gap_source TEXT DEFAULT 'ai-auto'")
+    if "pin" not in cols:
+        cur.execute("ALTER TABLE profiles ADD COLUMN pin TEXT DEFAULT ''")
+
     conn.commit()
     conn.close()
 
@@ -57,65 +105,134 @@ def init_db():
 init_db()
 
 
-class BusinessProfile(BaseModel):
+# ---------- Schemas ----------
+class ProfileIn(BaseModel):
     name: str
     industry: str
     city: str
     offer: str
-    need: str
-    phone: str = ""
+    need: Optional[str] = ""
+    phone: Optional[str] = ""
+    pin: Optional[str] = ""
 
 
-STOPWORDS = {
-    "we", "need", "want", "looking", "for", "a", "an", "the", "and", "or", "in",
-    "of", "to", "with", "our", "is", "are", "that", "who", "can", "provide",
-    "offer", "services", "service", "business", "local", "best", "good", "help"
-}
+class EventIn(BaseModel):
+    seeker: str
+    provider: str
+    score: Optional[int] = 0
+    action: str
 
 
-def extract_keywords(text: str) -> set:
-    words = re.findall(r"[a-zA-Z0-9]+", text.lower())
-    return {w for w in words if len(w) > 2 and w not in STOPWORDS}
+class InterestIn(BaseModel):
+    seeker: str
+    provider: str
+    status: str  # 'interested' or 'skipped'
 
 
-def fetch_all_profiles():
-    conn = get_db()
-    rows = conn.execute(
-        "SELECT name, industry, city, offer, need, phone FROM profiles ORDER BY id DESC"
-    ).fetchall()
+# ---------- Helpers ----------
+def row_to_profile(row, include_embeddings: bool = False):
+    data = {
+        "name": row["name"],
+        "industry": row["industry"],
+        "city": row["city"],
+        "offer": row["offer"],
+        "need": row["need"],
+        "gap_source": row["gap_source"] or "ai-auto",
+        "has_phone": bool((row["phone"] or "").strip()),
+        "has_pin": bool((row["pin"] or "").strip()),
+    }
+    if include_embeddings:
+        data["phone"] = row["phone"] or ""
+        data["offer_embedding"] = json.loads(row["offer_embedding"]) if row["offer_embedding"] else None
+        data["need_embedding"] = json.loads(row["need_embedding"]) if row["need_embedding"] else None
+    return data
+
+
+def load_all_profiles(include_embeddings: bool = False):
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM profiles ORDER BY id DESC").fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    return [row_to_profile(r, include_embeddings=include_embeddings) for r in rows]
 
 
+def load_interests_map():
+    conn = get_conn()
+    rows = conn.execute("SELECT seeker, provider, status FROM match_interests").fetchall()
+    conn.close()
+    return {(r["seeker"], r["provider"]): r["status"] for r in rows}
+
+
+def decorate_matches_with_optin(matches):
+    interests = load_interests_map()
+    decorated = []
+    for m in matches:
+        s, p = m["seeker"], m["provider"]
+        my_status = interests.get((s, p), "pending")
+        rev_status = interests.get((p, s), "pending")
+        is_mutual = (my_status == "interested" and rev_status == "interested")
+        # Privacy: Phone number sirf mutual interest hone par hi reveal hoga
+        safe_match = dict(m)
+        safe_match["interest_status"] = my_status
+        safe_match["is_mutual"] = is_mutual
+        if not is_mutual:
+            safe_match["provider_phone"] = ""
+        decorated.append(safe_match)
+    return decorated
+
+
+# ---------- Endpoints ----------
 @app.get("/")
-def root():
+def health():
     return {
         "status": "ok",
-        "service": "Loopra API v2.5",
-        "database": "sqlite",
-        "ai_enabled": ai_client is not None,
+        "service": "Loopra API",
+        "version": "2.1.0",
+        "engine": "gemini-ai" if genai_client else "universal-fallback",
     }
 
 
 @app.get("/profiles")
 def get_profiles():
-    profiles = fetch_all_profiles()
-    return {"profiles": profiles, "total": len(profiles)}
+    return {"profiles": load_all_profiles(include_embeddings=False)}
 
 
 @app.post("/profiles")
-def add_profile(profile: BusinessProfile):
-    conn = get_db()
+def create_profile(profile: ProfileIn):
+    raw_need = (profile.need or "").strip()
+    if raw_need:
+        final_need = raw_need
+        gap_source = "manual"
+    else:
+        final_need = auto_detect_gaps(
+            name=profile.name.strip(),
+            industry=profile.industry.strip(),
+            offer=profile.offer.strip(),
+            city=profile.city.strip(),
+            genai_client=genai_client,
+        )
+        gap_source = "ai-auto"
+
+    offer_vec = get_embedding(profile.offer, genai_client)
+    need_vec = get_embedding(final_need, genai_client)
+
+    conn = get_conn()
     try:
         conn.execute(
-            "INSERT INTO profiles (name, industry, city, offer, need, phone) VALUES (?, ?, ?, ?, ?, ?)",
+            """
+            INSERT INTO profiles (name, industry, city, offer, need, gap_source, phone, pin, offer_embedding, need_embedding)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
             (
                 profile.name.strip(),
                 profile.industry.strip(),
                 profile.city.strip(),
                 profile.offer.strip(),
-                profile.need.strip(),
-                profile.phone.strip(),
+                final_need,
+                gap_source,
+                (profile.phone or "").strip(),
+                (profile.pin or "").strip(),
+                json.dumps(offer_vec) if offer_vec else None,
+                json.dumps(need_vec) if need_vec else None,
             ),
         )
         conn.commit()
@@ -123,16 +240,58 @@ def add_profile(profile: BusinessProfile):
         conn.close()
         raise HTTPException(status_code=400, detail=f"Business '{profile.name}' already exists.")
     conn.close()
-    return {"message": "Profile saved", "profile": profile.dict()}
+
+    all_profiles = load_all_profiles(include_embeddings=True)
+    all_matches = decorate_matches_with_optin(build_ml_matches(all_profiles, min_score=35))
+    my_name = profile.name.strip().lower()
+    my_matches = [m for m in all_matches if m["seeker"].lower() == my_name][:5]
+
+    return {
+        "message": "Business added",
+        "detected_gap": final_need,
+        "gap_source": gap_source,
+        "top_matches": my_matches,
+        "embedding_generated": bool(offer_vec and need_vec),
+    }
 
 
-@app.put("/profiles/{name}")
-def update_profile(name: str, profile: BusinessProfile):
-    conn = get_db()
-    cur = conn.execute(
+@app.put("/profiles/{original_name}")
+def update_profile(original_name: str, profile: ProfileIn):
+    conn = get_conn()
+    existing = conn.execute("SELECT pin FROM profiles WHERE name = ?", (original_name,)).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Business not found.")
+
+    saved_pin = (existing["pin"] or "").strip()
+    given_pin = (profile.pin or "").strip()
+    if saved_pin and given_pin != saved_pin:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Invalid 4-digit owner PIN.")
+
+    raw_need = (profile.need or "").strip()
+    if raw_need:
+        final_need = raw_need
+        gap_source = "manual"
+    else:
+        final_need = auto_detect_gaps(
+            name=profile.name.strip(),
+            industry=profile.industry.strip(),
+            offer=profile.offer.strip(),
+            city=profile.city.strip(),
+            genai_client=genai_client,
+        )
+        gap_source = "ai-auto"
+
+    offer_vec = get_embedding(profile.offer, genai_client)
+    need_vec = get_embedding(final_need, genai_client)
+
+    new_pin = given_pin if given_pin else saved_pin
+    conn.execute(
         """
         UPDATE profiles
-        SET name = ?, industry = ?, city = ?, offer = ?, need = ?, phone = ?
+        SET name = ?, industry = ?, city = ?, offer = ?, need = ?, gap_source = ?, phone = ?, pin = ?,
+            offer_embedding = ?, need_embedding = ?
         WHERE name = ?
         """,
         (
@@ -140,168 +299,115 @@ def update_profile(name: str, profile: BusinessProfile):
             profile.industry.strip(),
             profile.city.strip(),
             profile.offer.strip(),
-            profile.need.strip(),
-            profile.phone.strip(),
-            name,
+            final_need,
+            gap_source,
+            (profile.phone or "").strip(),
+            new_pin,
+            json.dumps(offer_vec) if offer_vec else None,
+            json.dumps(need_vec) if need_vec else None,
+            original_name,
         ),
     )
     conn.commit()
     conn.close()
-    if cur.rowcount == 0:
-        raise HTTPException(status_code=404, detail="Business not found")
-    return {"message": "Profile updated", "profile": profile.dict()}
+
+    all_profiles = load_all_profiles(include_embeddings=True)
+    all_matches = decorate_matches_with_optin(build_ml_matches(all_profiles, min_score=35))
+    my_name = profile.name.strip().lower()
+    my_matches = [m for m in all_matches if m["seeker"].lower() == my_name][:5]
+
+    return {
+        "message": "Business updated",
+        "detected_gap": final_need,
+        "gap_source": gap_source,
+        "top_matches": my_matches,
+        "embedding_generated": bool(offer_vec and need_vec),
+    }
 
 
 @app.delete("/profiles/{name}")
-def delete_profile(name: str):
-    conn = get_db()
-    cur = conn.execute("DELETE FROM profiles WHERE name = ?", (name,))
+def delete_profile(name: str, pin: Optional[str] = ""):
+    conn = get_conn()
+    existing = conn.execute("SELECT pin FROM profiles WHERE name = ?", (name,)).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Business not found.")
+
+    saved_pin = (existing["pin"] or "").strip()
+    if saved_pin and (pin or "").strip() != saved_pin:
+        conn.close()
+        raise HTTPException(status_code=403, detail="Invalid 4-digit owner PIN.")
+
+    conn.execute("DELETE FROM profiles WHERE name = ?", (name,))
+    conn.execute("DELETE FROM match_interests WHERE seeker = ? OR provider = ?", (name, name))
     conn.commit()
     conn.close()
-    if cur.rowcount == 0:
-        raise HTTPException(status_code=404, detail="Business not found")
     return {"message": f"Deleted '{name}'"}
-
-
-def build_matches_keyword(profiles):
-    matches = []
-    for seeker in profiles:
-        need_kw = extract_keywords(seeker["need"])
-        if not need_kw:
-            continue
-        for provider in profiles:
-            if seeker["name"] == provider["name"]:
-                continue
-            offer_kw = extract_keywords(provider["offer"])
-            common = need_kw.intersection(offer_kw)
-            if common:
-                score = min(98, max(55, int((len(common) / max(1, len(need_kw))) * 100) + 40))
-                matched_str = ", ".join(sorted(common))
-                pitch = (
-                    f"Hi {provider['name']} team! We noticed you offer {provider['offer']}. "
-                    f"{seeker['name']} ({seeker['city']}) is currently looking for {seeker['need']} "
-                    f"(key match: {matched_str}). Would you like to connect for a quick mutual intro?"
-                )
-                matches.append({
-                    "seeker": seeker["name"],
-                    "seeker_industry": seeker["industry"],
-                    "provider": provider["name"],
-                    "provider_industry": provider["industry"],
-                    "city": provider["city"],
-                    "need": seeker["need"],
-                    "offer": provider["offer"],
-                    "score": score,
-                    "matched_on": sorted(list(common)),
-                    "pitch": pitch,
-                    "provider_phone": provider.get("phone", ""),
-                })
-    matches.sort(key=lambda x: x["score"], reverse=True)
-    return matches
-
-
-def build_matches_ai(profiles):
-    if not ai_client or len(profiles) < 2:
-        return build_matches_keyword(profiles)
-
-    profile_map = {p["name"]: p for p in profiles}
-    simplified = [
-        {
-            "name": p["name"],
-            "industry": p["industry"],
-            "city": p["city"],
-            "offer": p["offer"],
-            "need": p["need"],
-        }
-        for p in profiles
-    ]
-
-    prompt = f"""
-You are a B2B matchmaking engine for local businesses.
-Given these business profiles, find genuine matches where one business's NEED can be fulfilled by another business's OFFER (understand meaning, not just exact keywords).
-Do NOT match a business with itself. Only include matches with score >= 60.
-
-Profiles:
-{json.dumps(simplified, ensure_ascii=False)}
-
-Return ONLY a valid JSON array of objects (no markdown fences, no extra text) with these exact keys:
-- "seeker": exact name of business that has the need
-- "provider": exact name of business whose offer fulfills the need
-- "score": integer 60 to 99
-- "matched_on": array of 1 to 3 short keywords/concepts explaining the match
-- "pitch": warm, concise WhatsApp-ready introduction message (2 sentences) from Loopra introducing seeker to provider
-"""
-
-    try:
-        response = ai_client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-        )
-        raw = (response.text or "").strip()
-        raw = re.sub(r"^```json\s*|^```\s*|```$", "", raw, flags=re.MULTILINE).strip()
-        items = json.loads(raw)
-
-        matches = []
-        for item in items:
-            s_name = item.get("seeker")
-            p_name = item.get("provider")
-            if s_name not in profile_map or p_name not in profile_map or s_name == p_name:
-                continue
-            s = profile_map[s_name]
-            p = profile_map[p_name]
-            matches.append({
-                "seeker": s["name"],
-                "seeker_industry": s["industry"],
-                "provider": p["name"],
-                "provider_industry": p["industry"],
-                "city": p["city"],
-                "need": s["need"],
-                "offer": p["offer"],
-                "score": int(item.get("score", 70)),
-                "matched_on": item.get("matched_on", []),
-                "pitch": item.get("pitch", ""),
-                "provider_phone": p.get("phone", ""),
-            })
-        matches.sort(key=lambda x: x["score"], reverse=True)
-        return matches if matches else build_matches_keyword(profiles)
-    except Exception:
-        return build_matches_keyword(profiles)
 
 
 @app.get("/matches")
 def get_matches():
-    profiles = fetch_all_profiles()
-    matches = build_matches_ai(profiles)
+    profiles = load_all_profiles(include_embeddings=True)
+    raw_matches = build_ml_matches(profiles, min_score=35)
+    matches = decorate_matches_with_optin(raw_matches)
+    engine_label = "gemini-ai" if any(m.get("engine") == "embedding-ml" for m in raw_matches) else "universal-fallback"
     return {
         "matches": matches,
-        "total": len(matches),
-        "engine": "gemini-ai" if ai_client else "keyword",
+        "count": len(matches),
+        "engine": engine_label,
     }
+
+
+@app.post("/matches/interest")
+def set_match_interest(payload: InterestIn):
+    if payload.status not in ("interested", "skipped"):
+        raise HTTPException(status_code=400, detail="Status must be 'interested' or 'skipped'.")
+    conn = get_conn()
+    conn.execute(
+        """
+        INSERT INTO match_interests (seeker, provider, status)
+        VALUES (?, ?, ?)
+        ON CONFLICT(seeker, provider) DO UPDATE SET status = excluded.status, updated_at = CURRENT_TIMESTAMP
+        """,
+        (payload.seeker, payload.provider, payload.status),
+    )
+    rev = conn.execute(
+        "SELECT status FROM match_interests WHERE seeker = ? AND provider = ?",
+        (payload.provider, payload.seeker),
+    ).fetchone()
+    conn.commit()
+    conn.close()
+    is_mutual = (payload.status == "interested" and rev is not None and rev["status"] == "interested")
+    return {"status": payload.status, "is_mutual": is_mutual}
 
 
 @app.get("/loops")
 def get_loops():
-    profiles = fetch_all_profiles()
-    matches = build_matches_ai(profiles)
+    profiles = load_all_profiles(include_embeddings=True)
+    matches = build_ml_matches(profiles, min_score=35)
+    loops = find_three_way_loops(matches)
+    return {
+        "loops": loops,
+        "count": len(loops),
+    }
 
-    adj = {}
-    for m in matches:
-        adj.setdefault(m["seeker"], set()).add(m["provider"])
 
-    seen_cycles = set()
-    loops = []
+@app.get("/stats")
+def get_stats():
+    conn = get_conn()
+    intros = conn.execute("SELECT COUNT(*) FROM match_events WHERE action IN ('copied_pitch', 'whatsapp_clicked')").fetchone()[0]
+    interests = conn.execute("SELECT COUNT(*) FROM match_interests WHERE status = 'interested'").fetchone()[0]
+    conn.close()
+    return {"intros_sent": intros, "interested_clicks": interests}
 
-    for a in adj:
-        for b in adj.get(a, []):
-            if b == a:
-                continue
-            for c in adj.get(b, []):
-                if c in (a, b):
-                    continue
-                if a in adj.get(c, []):
-                    canonical = min((a, b, c), (b, c, a), (c, a, b))
-                    if canonical not in seen_cycles:
-                        seen_cycles.add(canonical)
-                        chain = [a, b, c, a]
-                        loops.append({"chain": chain, "summary": " -> ".join(chain)})
 
-    return {"loops": loops, "total_loops": len(loops)}
+@app.post("/events")
+def log_event(event: EventIn):
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO match_events (seeker, provider, score, action) VALUES (?, ?, ?, ?)",
+        (event.seeker, event.provider, event.score, event.action),
+    )
+    conn.commit()
+    conn.close()
+    return {"status": "logged"}
